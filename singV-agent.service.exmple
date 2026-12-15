@@ -1,0 +1,14 @@
+[Unit]
+Description=singV-agent
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/singV-agent
+ExecStart=/opt/singV-agent/singV-agent -c "/opt/singV-agent/config.json"
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

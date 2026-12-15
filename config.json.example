@@ -1,0 +1,12 @@
+{
+    "server" : {
+        "host" : "127.0.0.1",
+        "port" : 1080,
+        "token" : "test",
+        "protocol" : "rest",
+        "tls" : {
+            "mode" : "none"
+        }
+    },
+    "config" : "/etc/sing-box/config.json"
+}
