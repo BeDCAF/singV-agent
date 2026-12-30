@@ -2,7 +2,7 @@
     "server" : {
         "host" : "127.0.0.1",
         "port" : 1080,
-        "token" : "test",
+        "token" : "<your_token>",
         "protocol" : "rest",
         "tls" : {
             "mode" : "none"

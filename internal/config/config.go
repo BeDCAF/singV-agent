@@ -18,7 +18,6 @@ type TLSConfig struct {
 	Mode     string `json:"mode"`
 	CertFile string `json:"cert_file"`
 	KeyFile  string `json:"key_file"`
-	CAFile   string `json:"ca_file"`
 }
 
 type ServerConfig struct {
@@ -59,8 +58,8 @@ func (cfg *AgentConfig) validate() error {
 	if cfg.Server.Host == "" {
 		return errors.New("server.host is required")
 	}
-	if cfg.Server.Token == "" {
-		return errors.New("server.token is required")
+	if cfg.Server.Token == "" || len(cfg.Server.Token) < 32 {
+		return errors.New("the token is missing or its length is less than 32 bytes")
 	}
 	if cfg.Server.Port < 1 || cfg.Server.Port > 65535 {
 		return fmt.Errorf("server.port out of range: %d", cfg.Server.Port)

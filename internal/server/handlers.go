@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BeDCAF/singV-agent/internal/core"
 )
 
 type Handlers struct {
+	mu    sync.Mutex
 	box   *core.BoxManager
 	log   *slog.Logger
 	token string
@@ -61,6 +63,9 @@ func (h *Handlers) writeError(w http.ResponseWriter, status int, err error) {
 }
 
 func (h *Handlers) handlerReload(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
 	if err := h.box.Reload(); err != nil {
 		h.log.Error("reload failed", "err", err)
 		h.writeError(w, http.StatusInternalServerError, err)
@@ -70,6 +75,9 @@ func (h *Handlers) handlerReload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) handlerStart(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
 	if err := h.box.Start(); err != nil {
 		if errors.Is(err, core.ErrAlreadyRunning) {
 			h.log.Warn("start: already running")
@@ -84,6 +92,9 @@ func (h *Handlers) handlerStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) handlerStop(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
 	if err := h.box.Stop(); err != nil {
 		if errors.Is(err, core.ErrNotRunning) {
 			h.log.Warn("stop: not running")
@@ -98,6 +109,9 @@ func (h *Handlers) handlerStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) handlerStatus(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
 	h.writeJSON(w, http.StatusOK, StatusDTO{
 		Running: h.box.IsRunning(),
 		Time:    time.Now(),
@@ -105,6 +119,9 @@ func (h *Handlers) handlerStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) handlerApplyConfig(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
 	body := http.MaxBytesReader(w, r.Body, 10*1024*1024)
 	data, err := io.ReadAll(body)
 	if err != nil {

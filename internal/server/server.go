@@ -34,6 +34,10 @@ func NewServer(cfg *config.ServerConfig, box *core.BoxManager, log *slog.Logger)
 			Addr:              addr,
 			Handler:           mux,
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      60 * time.Second,
+			IdleTimeout:       30 * time.Second,
+			MaxHeaderBytes:    32 << 10,
 		},
 	}
 }

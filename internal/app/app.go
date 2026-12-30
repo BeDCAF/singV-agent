@@ -43,21 +43,26 @@ func NewApp(ctx context.Context, cfg *config.AgentConfig, log *slog.Logger) (*Ap
 
 func (a *App) Run() error {
 	errCh := make(chan error, 1)
+
 	go func() {
 		errCh <- a.srv.Start()
 	}()
+
 	a.log.Info("server started")
+
+	var runErr error
 
 	select {
 	case <-a.ctx.Done():
 		a.log.Info("shutdown signal received")
+
 	case err := <-errCh:
 		if err != nil {
-			a.log.Error("server failed", "err", err)
+			runErr = fmt.Errorf("server failed: %w", err)
 		}
 	}
 
-	return a.shutdown()
+	return errors.Join(runErr, a.shutdown())
 }
 
 func (a *App) shutdown() error {

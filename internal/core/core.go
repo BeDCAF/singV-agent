@@ -63,11 +63,12 @@ func (m *BoxManager) Stop() error {
 	}
 
 	instance := m.current
-	m.current = nil
 
 	if err := instance.Close(); err != nil {
 		return fmt.Errorf("close: %w", err)
 	}
+
+	m.current = nil
 
 	return nil
 }
@@ -78,7 +79,14 @@ func (m *BoxManager) Reload() error {
 
 	newInstance, err := load(m.ctx, m.configPath)
 	if err != nil {
-		return fmt.Errorf("load: %w", err)
+		if err1 := returnBackup(m.configPath); err1 != nil {
+			return errors.Join(
+				fmt.Errorf("load new config: %w", err),
+				fmt.Errorf("restore backup: %w", err1),
+			)
+		}
+
+		return fmt.Errorf("load new config: %w (previous config restored)", err)
 	}
 
 	old := m.current
@@ -87,40 +95,55 @@ func (m *BoxManager) Reload() error {
 		if err := old.Close(); err != nil {
 			newInstance.Close()
 			m.current = old
+
+			if err := returnBackup(m.configPath); err != nil {
+				return fmt.Errorf("restore backup: %w", err)
+			}
+
 			return fmt.Errorf("close old: %w", err)
 		}
 	}
 
 	if err := newInstance.Start(); err != nil {
-		newInstance.Close()
+		closeErr := newInstance.Close()
 
-		if restored := m.tryRestoreLocked(); restored != nil {
+		restored, restoreErr := m.tryRestoreLocked()
+		if restored != nil {
 			m.current = restored
-			return fmt.Errorf("start new: %w (rolled back to backup)", err)
 		}
 
-		return fmt.Errorf("start new: %w", err)
+		if restoreErr != nil {
+			return errors.Join(
+				fmt.Errorf("start new instance: %w", err),
+				fmt.Errorf("restore old instance: %w", restoreErr),
+				closeErr,
+			)
+		}
+
+		return fmt.Errorf("start new instance: %w (previous instance restored)", err)
 	}
 
 	m.current = newInstance
-	return nil
-}
 
-func (m *BoxManager) IsRunning() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.current != nil
+	if err := removeBackup(m.configPath); err != nil {
+		return fmt.Errorf("remove backup: %w", err)
+	}
+
+	return nil
 }
 
 func (m *BoxManager) ApplyConfig(data []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	tmp := m.configPath + ".tmp"
-	backup := m.configPath + ".backup"
+	if err := doBackup(m.configPath); err != nil {
+		return fmt.Errorf("backup old config: %w", err)
+	}
 
-	existing, err := os.ReadFile(m.configPath)
-	hasExisting := err == nil && len(existing) > 0
+	tmp := m.configPath + ".tmp"
+
+	_, err := os.ReadFile(m.configPath)
+	hasExisting := err == nil
 
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("read config file %q: %w", m.configPath, err)
@@ -134,42 +157,49 @@ func (m *BoxManager) ApplyConfig(data []byte) error {
 		if err := os.Rename(tmp, m.configPath); err != nil {
 			return fmt.Errorf("rename tmp file %q: %w", tmp, err)
 		}
+
 		return nil
 	}
 
-	if err := os.Rename(m.configPath, backup); err != nil {
-		return fmt.Errorf("backup config %q to %q: %w", m.configPath, backup, err)
-	}
-
 	if err := os.Rename(tmp, m.configPath); err != nil {
-		if rerr := os.Rename(backup, m.configPath); rerr != nil {
+		if rerr := returnBackup(m.configPath); rerr != nil {
 			return fmt.Errorf("rename tmp %q: %w (restore backup also failed: %v)", tmp, err, rerr)
 		}
+
 		return fmt.Errorf("rename tmp file %q: %w", tmp, err)
 	}
 
 	return nil
 }
 
-func (m *BoxManager) tryRestoreLocked() *box.Box {
+func (m *BoxManager) IsRunning() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.current != nil
+}
+
+func (m *BoxManager) tryRestoreLocked() (*box.Box, error) {
 	backupPath := m.configPath + ".backup"
 	if _, err := os.Stat(backupPath); err != nil {
-		return nil
+		return nil, fmt.Errorf("backup %q: %w", backupPath, err)
 	}
 
 	inst, err := load(m.ctx, backupPath)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("load %q: %w", backupPath, err)
 	}
 
 	if err := inst.Start(); err != nil {
 		inst.Close()
-		return nil
+		return nil, fmt.Errorf("instance %q: %w", backupPath, err)
 	}
 
-	_ = os.Rename(backupPath, m.configPath)
+	if err := returnBackup(m.configPath); err != nil {
+		return inst, fmt.Errorf("backup %q: %w", backupPath, err)
+	}
 
-	return inst
+	return inst, nil
 }
 
 func load(ctx context.Context, configPath string) (*box.Box, error) {
@@ -189,4 +219,41 @@ func load(ctx context.Context, configPath string) (*box.Box, error) {
 	}
 
 	return instance, nil
+}
+
+func doBackup(configPath string) error {
+	backup := configPath + ".backup"
+
+	existing, err := os.ReadFile(configPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read config file %q: %w", configPath, err)
+	}
+
+	if err := os.WriteFile(backup, existing, 0o600); err != nil {
+		return fmt.Errorf("write backup file %q: %w", backup, err)
+	}
+
+	return nil
+}
+
+func removeBackup(configPath string) error {
+	err := os.Remove(configPath + ".backup")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove backup: %w", err)
+	}
+
+	return nil
+}
+
+func returnBackup(configPath string) error {
+	backup := configPath + ".backup"
+
+	if err := os.Rename(backup, configPath); err != nil {
+		return fmt.Errorf("return backup config %q to %q: %w", backup, configPath, err)
+	}
+
+	return nil
 }
